@@ -1,0 +1,399 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>South Wings — Global connections</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; width: 100%; height: 100%; }
+    body { font-family: Arial, Helvetica, sans-serif; background: #041f29; color: #eef7f7; }
+    button, a { -webkit-tap-highlight-color: transparent; }
+    #map { position: relative; width: 100%; height: 100%; min-height: 360px; overflow: hidden; }
+    #globeViz { position: absolute; inset: 0; }
+    .toolbar { position: absolute; top: 24px; right: 24px; z-index: 3; display: flex; gap: 8px; align-items: center; pointer-events: none; }
+    .toolbar button { pointer-events: auto; }
+    .zoom-group { display: flex; gap: 8px; }
+    .control { border: 1px solid #598991; border-radius: 999px; background: #035b6e; color: white; font: 600 12px Arial, sans-serif; padding: 13px 18px; cursor: pointer; transition: background .18s; }
+    .control:hover { background: #086c80; }
+    .control:disabled { opacity: .5; cursor: wait; }
+    .zoom { width: 42px; height: 42px; padding: 0; font-size: 20px; background: #0a3542; }
+    /* Alleen zichtbaar wanneer de bol van de South Wings-pin is weggedraaid. */
+    #home { opacity: 0; visibility: hidden; transform: translateY(-4px); transition: background .18s, opacity .2s, transform .2s, visibility .2s; }
+    #home.is-visible { opacity: 1; visibility: visible; transform: none; }
+    button:focus-visible, a:focus-visible { outline: 3px solid #c7afea; outline-offset: 4px; }
+    .credit { position: absolute; top: 24px; left: 24px; right: 340px; padding-top: 13px; z-index: 3; font-size: 10px; line-height: 1.6; color: #9cbec5; }
+    .credit a { color: inherit; text-underline-offset: 2px; }
+    #status { position: absolute; bottom: 24px; right: 24px; max-width: 290px; font-size: 11px; color: #b6d2d7; z-index: 2; pointer-events: none; }
+    .sw-marker { position: relative; pointer-events: auto; }
+    .sw-pin { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; background: transparent; cursor: pointer; }
+    .sw-dot { width: 18px; height: 18px; border: 3px solid #fff; border-radius: 50%; background: var(--sw-pin); box-shadow: 0 0 0 7px rgb(184 154 227 / 20%), 0 0 30px rgb(184 154 227 / 45%); }
+    .sw-label { position: absolute; top: 100%; left: 50%; transform: translateX(-50%); white-space: nowrap; font-size: 10px; font-weight: 700; letter-spacing: .09em; color: white; text-shadow: 0 1px 5px #041f29; pointer-events: none; }
+    .sw-card { position: absolute; left: 50%; bottom: calc(100% + 10px); transform: translateX(-50%) translateY(5px); width: 206px; padding: 20px; border-radius: 12px; background: #035b6e; color: white; box-shadow: 0 10px 40px #0005; opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .18s, transform .18s, visibility .18s; text-align: center; }
+    .sw-card::after { content: ''; position: absolute; top: 100%; left: calc(50% - 6px); border: 6px solid transparent; border-top-color: #035b6e; }
+    .sw-card img { display: block; width: 100%; max-height: 80px; object-fit: contain; }
+    .sw-fallback { font-size: 18px; font-weight: 700; letter-spacing: .04em; }
+    .sw-card p { margin: 12px 0 0; font-size: 11px; line-height: 1.6; color: #c5dce1; }
+    .sw-marker.is-open .sw-card { opacity: 1; visibility: visible; transform: translateX(-50%) translateY(0); }
+    @media (max-width: 600px) {
+      .toolbar { top: 16px; right: 16px; flex-direction: column; align-items: flex-end; gap: 6px; }
+      .zoom-group { order: -1; gap: 6px; }
+      .control { padding: 12px 13px; font-size: 11px; }
+      .zoom { padding: 0; width: 38px; height: 38px; font-size: 18px; }
+      .credit { top: 16px; left: 16px; right: 112px; padding-top: 0; }
+      #status { right: 16px; left: 16px; bottom: 16px; }
+      .sw-card { width: 175px; padding: 15px; }
+    }
+    @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+  </style>
+</head>
+<body>
+  <main id="map" aria-label="Interactive world globe with airline routes and South Wings location">
+    <div id="globeViz"></div>
+    <div class="credit">Illustrative routes · <a href="https://openflights.org/data.php" target="_blank" rel="noopener">OpenFlights (2014)</a> · <a href="https://opendatacommons.org/licenses/odbl/1-0/" target="_blank" rel="noopener">ODbL</a> · Map: <a href="https://www.naturalearthdata.com/" target="_blank" rel="noopener">Natural Earth</a></div>
+    <div class="toolbar" role="group" aria-label="Globe controls">
+      <button type="button" class="control" id="home" disabled>↺ &nbsp; Back to South Wings</button>
+      <div class="zoom-group">
+        <button type="button" class="control zoom" id="zoom-in" aria-label="Zoom in" disabled>+</button>
+        <button type="button" class="control zoom" id="zoom-out" aria-label="Zoom out" disabled>−</button>
+      </div>
+    </div>
+    <p id="status" role="status">Loading globe…</p>
+    <noscript>Please enable JavaScript to view the globe. South Wings is based in Hazerswoude-Dorp, the Netherlands.</noscript>
+  </main>
+
+  <script type="module">
+    // ===== PAS HIER DE LOCATIE, HET LOGO EN DE KLEUREN AAN =====
+    const CONFIG = {
+      location: {
+        // VOORLOPIG dorpscentrum, NIET het geverifieerde workshopadres.
+        lat: 52.096,
+        lng: 4.586
+      },
+      // Aangeleverd South Wings-logo is ingebed; geen los bestand nodig.
+      // Je kunt dit later vervangen door een HTTPS-URL of lokaal bestand.
+      logoUrl: 'data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMTE4IiBoZWlnaHQ9IjYxIiB2aWV3Qm94PSIwIDAgMTE4IDYxIiBmaWxsPSJub25lIiB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciPgo8ZyBjbGlwLXBhdGg9InVybCgjY2xpcDBfMTAxXzE0MTMpIj4KPHBhdGggZD0iTTMyLjU5NTIgNTEuNjQzMkwzMi41NTQzIDU1LjAzNjlWNTcuMzQxNkMzMi41NTQzIDU5LjcxNTMgMzEuMjUzNiA2MC45ODcxIDI4LjY2MDggNjAuOTg3MUMyNi4wNjgxIDYwLjk4NzEgMjQuNjg5OCA1OS43MTUzIDI0LjY4OTggNTcuMzQxNkwyNC43MDI3IDU1LjAzNjlMMjQuNjQ4OCA1MS42NDMyQzI0LjY0ODggNTEuNTUwNyAyNC43MTU2IDUxLjQ4NCAyNC44MDg0IDUxLjQ4NEgyNy4wNzk3QzI3LjE3NDYgNTEuNDg0IDI3LjIzOTQgNTEuNTUwNyAyNy4yMzk0IDUxLjY0MzJMMjcuMTg3NiA1NC45NzAyVjU3LjMyODdDMjcuMjAwNSA1OC41MDggMjcuNjY0MyA1OS4wNjU0IDI4LjY2MDggNTkuMDY1NEMyOS43NzgyIDU5LjA2NTQgMzAuMjk1OSA1OC41MDggMzAuMjk1OSA1Ny4zMjg3VjU1LjAyMThMMzAuMjU3IDUxLjY0MzJDMzAuMjU3IDUxLjU1MDcgMzAuMzIxNyA1MS40ODQgMzAuNDE0NSA1MS40ODRIMzIuNDM1NkMzMi41Mjg0IDUxLjQ4NCAzMi41OTUyIDUxLjU1MDcgMzIuNTk1MiA1MS42NDMyWk00My4zOTc2IDUxLjQ4NEgzNS45NDI5QzM1Ljg1MDIgNTEuNDg0IDM1Ljc4MzMgNTEuNTUwNyAzNS43ODMzIDUxLjY0MzJWNTMuMTAwMUMzNS43ODMzIDUzLjE5MjYgMzUuODUwMiA1My4yNTkzIDM1Ljk0MjkgNTMuMjU5M0gzOC40MDJMMzguNDgxOCA1Ni4wOTU2TDM4LjM3MzkgNjAuNjA0QzM4LjM3MzkgNjAuNjk2NiAzOC40NDA4IDYwLjc2MzMgMzguNTMzNSA2MC43NjMzSDQwLjgyQzQwLjkxMjcgNjAuNzYzMyA0MC45Nzc0IDYwLjY5NjYgNDAuOTc3NCA2MC42MDRMNDAuODcxNyA1Ni4wOTU2TDQwLjkzODYgNTMuMjU5M0g0My4zOTc2QzQzLjQ5MDQgNTMuMjU5MyA0My41NTUxIDUzLjE5MjYgNDMuNTU1MSA1My4xMDAxVjUxLjY0MzJDNDMuNTU1MSA1MS41NTA3IDQzLjQ5MDQgNTEuNDg0IDQzLjM5NzYgNTEuNDg0Wk0yMS4zMzk5IDU2LjE0OTRDMjEuMzM5OSA1OC45NDcgMTkuNDI2NiA2MC45ODcxIDE2LjQ3OCA2MC45ODcxQzEzLjUyOTMgNjAuOTg3MSAxMS42MjkgNTguOTU5OSAxMS42MjkgNTYuMTQ5NEMxMS42MjkgNTMuMzM5IDEzLjUxNDIgNTEuMjU4IDE2LjQ3OCA1MS4yNThDMTkuNDQxNyA1MS4yNTggMjEuMzM5OSA1My4xNTM5IDIxLjMzOTkgNTYuMTQ5NFpNMTguNzc3NCA1Ni4xNDk0QzE4Ljc3NzQgNTQuMzA3NCAxOC4wMDUxIDUzLjExMyAxNi40NzggNTMuMTEzQzE0Ljk1MDggNTMuMTEzIDE0LjE3ODYgNTQuMjUzNiAxNC4xNzg2IDU2LjE0OTRDMTQuMTc4NiA1OC4wNDUzIDE0Ljk4OTYgNTkuMTMyMSAxNi40OTA5IDU5LjEzMjFDMTcuOTkyMiA1OS4xMzIxIDE4Ljc3NzQgNTcuOTkxNSAxOC43Nzc0IDU2LjE0OTRaTTkuNjQwMiAxOC43NDhINDcuMjIyVjBIOS42NDAyQzQuNDUwNCAwIDAuMjQ0MjAyIDQuMTk2MzYgMC4yNDQyMDIgOS4zNzQwMkMwLjI0NDIwMiAxNC41NTE3IDQuNDUwNCAxOC43NDggOS42NDAyIDE4Ljc0OFpNNTUuMTY4NSA1MS40ODRINTIuOTIzQzUyLjgzMDMgNTEuNDg0IDUyLjc2MzQgNTEuNTUwNyA1Mi43NjM0IDUxLjY0MzJMNTIuODMwMyA1NC45MjkzSDQ5LjI5NzFMNDkuMzQ4OCA1MS42NDMyQzQ5LjM0ODggNTEuNTUwNyA0OS4yODIgNTEuNDg0IDQ5LjE4OTIgNTEuNDg0SDQ2Ljk1NjdDNDYuODY0IDUxLjQ4NCA0Ni43OTcxIDUxLjU1MDcgNDYuNzk3MSA1MS42NDMyTDQ2Ljg5MiA1Ni4wOTU2TDQ2Ljc5NzEgNjAuNjA0QzQ2Ljc5NzEgNjAuNjk2NiA0Ni44NjQgNjAuNzYzMyA0Ni45NTY3IDYwLjc2MzNINDkuMTg5MkM0OS4yODIgNjAuNzYzMyA0OS4zNDg4IDYwLjY5NjYgNDkuMzQ4OCA2MC42MDRMNDkuMjk3MSA1Ni43MDY4SDUyLjgzMDNMNTIuNzYzNCA2MC42MDRDNTIuNzYzNCA2MC42OTY2IDUyLjgzMDMgNjAuNzYzMyA1Mi45MjMgNjAuNzYzM0g1NS4xNjg1QzU1LjI2MTMgNjAuNzYzMyA1NS4zMjgxIDYwLjY5NjYgNTUuMzI4MSA2MC42MDRMNTUuMjM1NCA1Ni4wOTU2TDU1LjMyODEgNTEuNjQzMkM1NS4zMjgxIDUxLjU1MDcgNTUuMjYxMyA1MS40ODQgNTUuMTY4NSA1MS40ODRaTTIuNjQ3MTMgNTMuOTM1MUMyLjY0NzEzIDUzLjMyNiAzLjIzMTY4IDUzLjA3NDMgNC4wMjc2MiA1My4wNzQzQzQuOTcyNCA1My4wNzQzIDUuNTI4OTEgNTMuNDMxNSA1LjY0OTcgNTQuMDY4NUM1LjY2MjY1IDU0LjE2MSA1LjcxNDQxIDU0LjIxNDggNS44MDkzMiA1NC4yMTQ4SDguMDI2NzRDOC4xMzQ1OSA1NC4yMTQ4IDguMTg2MzYgNTQuMTQ4MSA4LjE3MzQyIDU0LjA0MjdDNy44MjgzIDUyLjA2NzEgNi4yNDcyIDUxLjI1OCA0LjA1NTY2IDUxLjI1OEMxLjUyOTc5IDUxLjI1OCAwLjE3NTE3NyA1Mi40MTE1IDAuMTc1MTc3IDU0LjE4NjhDMC4xNzUxNzcgNTcuOTUyOCA1Ljk5NDgzIDU2LjQ2NzkgNS45OTQ4MyA1OC4yNDMzQzUuOTk0ODMgNTguOTE5IDUuNDIzMjIgNTkuMTk4OCA0LjQxMzczIDU5LjE5ODhDMy4yMTY1OCA1OS4xOTg4IDIuNjk4ODkgNTguNzIxMSAyLjUzOTI3IDU3LjgzMjNDMi41MTMzOSA1Ny43Mzk3IDIuNDU5NDcgNTcuNjg4MSAyLjM2NjcxIDU3LjY4ODFIMC4xNjIyMzVDMC4wNTQzODM1IDU3LjY4ODEgLTAuMDEwMzI3MyA1Ny43NTI3IDAuMDAyNjE0ODggNTcuODYwM0MwLjIxNDAwMyA1OS45MjYyIDEuODQ5MDMgNjEgNC4zNzI3NSA2MUM2Ljg5NjQ2IDYxIDguNTA1NiA1OS44ODc0IDguNTA1NiA1Ny44OTlDOC41MDU2IDU0LjIwMTkgMi42NDcxMyA1NS42MDUgMi42NDcxMyA1My45MzUxWk00Ny4yMjIgMzIuODA2OUM0Ny4yMjIgMjcuNjMxNCA0My4wMTU4IDIzLjQzNTEgMzcuODI2IDIzLjQzNTFIMC4yNDQyMDJWNDIuMTgwOUgzNy44MjZDNDMuMDE1OCA0Mi4xODA5IDQ3LjIyMiAzNy45ODQ2IDQ3LjIyMiAzMi44MDY5Wk0xMDYuMTc2IDU1LjYwNUgxMDEuNjMzQzEwMS41NCA1NS42MDUgMTAxLjQ3MyA1NS42NzE3IDEwMS40NzMgNTUuNzY0MlY1Ny4yMjMzQzEwMS40NzMgNTcuMzE1OCAxMDEuNTQgNTcuMzgyNSAxMDEuNjMzIDU3LjM4MjVIMTAzLjcwNkMxMDMuNjExIDU4LjUyMzEgMTAyLjg0MSA1OS4xNDUgMTAxLjcyNiA1OS4xNDVDMTAwLjIyNCA1OS4xNDUgOTkuNDUyMiA1Ny45OTE1IDk5LjQ1MjIgNTYuMTM2NUM5OS40NTIyIDU0LjI4MTUgMTAwLjE5NiA1My4xMDAxIDEwMS42ODUgNTMuMTAwMUMxMDIuNjY4IDUzLjEwMDEgMTAzLjI3OSA1My41MzkxIDEwMy41NzIgNTQuMzg3QzEwMy41OTggNTQuNDc5NSAxMDMuNjUyIDU0LjUxODIgMTAzLjc0NSA1NC41MTgySDEwNS45OUMxMDYuMDk2IDU0LjUxODIgMTA2LjE2MyA1NC40NTM3IDEwNi4xMzcgNTQuMzQ2MUMxMDUuNjA0IDUyLjQxMTQgMTA0LjA3NyA1MS4yNTggMTAxLjY0NiA1MS4yNThDOTguODE1OSA1MS4yNTggOTYuOTAyNiA1My4yMDc3IDk2LjkwMjYgNTYuMTIzNkM5Ni45MDI2IDU5LjAzOTUgOTguODQxOCA2MC45ODcxIDEwMS43MTMgNjAuOTg3MUMxMDQuNTg0IDYwLjk4NzEgMTA2LjMyMiA1OS4yNzg0IDEwNi4zMzUgNTUuODA1MUMxMDYuMzM1IDU1LjY3MTcgMTA2LjI2OCA1NS42MDUgMTA2LjE3NiA1NS42MDVaTTc1LjQxIDMyLjgwNjlDNzUuNDEgMzcuOTg0NiA3OS42MTYyIDQyLjE4MDkgODQuODAzOSA0Mi4xODA5Qzg5Ljk5MzcgNDIuMTgwOSA5NC4xOTk5IDM3Ljk4NDYgOTQuMTk5OSAzMi44MDY5VjBINzUuNDFWMzIuODA2OVpNMTE3LjY5IDMyLjgwNjlWMEg5OC44OTc4VjMyLjgwNjlDOTguODk3OCAzNy45ODQ2IDEwMy4xMDQgNDIuMTgwOSAxMDguMjk0IDQyLjE4MDlDMTEzLjQ4NCA0Mi4xODA5IDExNy42OSAzNy45ODQ2IDExNy42OSAzMi44MDY5Wk03MC43MTIgMzIuODA2OVYwSDUxLjkyVjMyLjgwNjlDNTEuOTIgMzcuOTg0NiA1Ni4xMjYyIDQyLjE4MDkgNjEuMzE2IDQyLjE4MDlDNjYuNTA1OCA0Mi4xODA5IDcwLjcxMiAzNy45ODQ2IDcwLjcxMiAzMi44MDY5Wk0xMTIuMTQyIDUzLjkzNTFDMTEyLjE0MiA1My4zMjYgMTEyLjcyNyA1My4wNzQzIDExMy41MjUgNTMuMDc0M0MxMTQuNDY3IDUzLjA3NDMgMTE1LjAyNiA1My40MzE1IDExNS4xNDUgNTQuMDY4NUMxMTUuMTU4IDU0LjE2MSAxMTUuMjExIDU0LjIxNDggMTE1LjMwNCA1NC4yMTQ4SDExNy41MjRDMTE3LjYyOSA1NC4yMTQ4IDExNy42ODMgNTQuMTQ4MSAxMTcuNjY4IDU0LjA0MjdDMTE3LjMyMyA1Mi4wNjcxIDExNS43NDIgNTEuMjU4IDExMy41NTEgNTEuMjU4QzExMS4wMjcgNTEuMjU4IDEwOS42NyA1Mi40MTE1IDEwOS42NyA1NC4xODY4QzEwOS42NyA1Ny45NTI4IDExNS40OSA1Ni40Njc5IDExNS40OSA1OC4yNDMzQzExNS40OSA1OC45MTkgMTE0LjkxOCA1OS4xOTg4IDExMy45MDkgNTkuMTk4OEMxMTIuNzE0IDU5LjE5ODggMTEyLjE5NiA1OC43MjExIDExMi4wMzYgNTcuODMyM0MxMTIuMDA4IDU3LjczOTcgMTExLjk1NiA1Ny42ODgxIDExMS44NjQgNTcuNjg4MUgxMDkuNjU3QzEwOS41NTEgNTcuNjg4MSAxMDkuNDg1IDU3Ljc1MjcgMTA5LjQ5NyA1Ny44NjAzQzEwOS43MTEgNTkuOTI2MiAxMTEuMzQ0IDYxIDExMy44NyA2MUMxMTYuMzk2IDYxIDExOCA1OS44ODc0IDExOCA1Ny44OTlDMTE4IDU0LjIwMTkgMTEyLjE0MiA1NS42MDUgMTEyLjE0MiA1My45MzUxWk05My4zNjcyIDUxLjQ4NEg5MS40MTUxQzkxLjMyMjQgNTEuNDg0IDkxLjI1NTUgNTEuNTUwNyA5MS4yNTU1IDUxLjY0MzJWNTUuNjMzTDkxLjMyMjQgNTcuMzU2N0w4OC4wODA0IDUxLjU4OTRDODguMDM5NCA1MS41MjI3IDg3Ljk1OTYgNTEuNDg0IDg3Ljg3OTggNTEuNDg0SDg1LjMzMDJDODUuMjM3NCA1MS40ODQgODUuMTcwNSA1MS41NTA3IDg1LjE3MDUgNTEuNjQzMkw4NS4yMzc0IDU2LjE2MjRMODUuMTcwNSA2MC42MDRDODUuMTcwNSA2MC42OTY2IDg1LjIzNzQgNjAuNzYzMyA4NS4zMzAyIDYwLjc2MzNIODcuMjgyM0M4Ny4zNzUgNjAuNzYzMyA4Ny40NDE5IDYwLjY5NjYgODcuNDQxOSA2MC42MDRWNTYuOTE3N0w4Ny4zNzUgNTQuOTQ0M0w5MC41MzcyIDYwLjY1NTdDOTAuNTc4MiA2MC43MjI0IDkwLjY1OCA2MC43NjMzIDkwLjczNzggNjAuNzYzM0g5My4zNjcyQzkzLjQ2IDYwLjc2MzMgOTMuNTI2OSA2MC42OTY2IDkzLjUyNjkgNjAuNjA0TDkzLjQ0NzEgNTYuMTYyNEw5My41MjY5IDUxLjY0MzJDOTMuNTI2OSA1MS41NTA3IDkzLjQ2IDUxLjQ4NCA5My4zNjcyIDUxLjQ4NFpNNzUuNjMgNTEuNDg0SDczLjY0OTlDNzMuNTU3MSA1MS40ODQgNzMuNDkwMyA1MS41MjI3IDczLjQ3NzMgNTEuNjMwM0w3Mi4zMjEyIDU3Ljk1MjhMNzAuOTc5NSA1MS42MzAzQzcwLjk2NjUgNTEuNTM1NiA3MC44OTk3IDUxLjQ4NCA3MC44MDY5IDUxLjQ4NEg2OC41MDc1QzY4LjQxNDggNTEuNDg0IDY4LjM1MDEgNTEuNTM1NiA2OC4zMzUgNTEuNjMwM0w2Ny4wNzMxIDU3Ljg5OUw2NS44NzgxIDUxLjYzMDNDNjUuODY1MiA1MS41MjI3IDY1Ljc5ODMgNTEuNDg0IDY1LjcwNTYgNTEuNDg0SDYzLjUzOTlDNjMuNDMyMSA1MS40ODQgNjMuMzY3NCA1MS41MzU2IDYzLjM5MzIgNTEuNjU2MUw2NS40MjUxIDYwLjYxN0M2NS40NTMyIDYwLjcwOTUgNjUuNTA1IDYwLjc2MzMgNjUuNTk3NyA2MC43NjMzSDY4LjE2MjRDNjguMjU1MiA2MC43NjMzIDY4LjMyMiA2MC43MDk1IDY4LjMzNSA2MC42MTdMNjkuNTU4IDU1LjA2MjdMNzAuODQ3OSA2MC42MTdDNzAuODczOCA2MC43MDk1IDcwLjkyNzcgNjAuNzYzMyA3MS4wMjA1IDYwLjc2MzNINzMuNTQ0MkM3My42MzY5IDYwLjc2MzMgNzMuNjkwOSA2MC43MDk1IDczLjcxNjggNjAuNjE3TDc1Ljc3NjcgNTEuNjU2MUM3NS44MDI2IDUxLjUzNTYgNzUuNzM1NyA1MS40ODQgNzUuNjMgNTEuNDg0Wk04MS4zODI4IDUxLjQ4NEg3OS4xOTEzQzc5LjA5ODUgNTEuNDg0IDc5LjAzMTcgNTEuNTUwNyA3OS4wMzE3IDUxLjY0MzJMNzkuMTExNSA1Ni4xNjI0TDc5LjAzMTcgNjAuNjA0Qzc5LjAzMTcgNjAuNjk2NiA3OS4wOTg1IDYwLjc2MzMgNzkuMTkxMyA2MC43NjMzSDgxLjM4MjhDODEuNDc1NiA2MC43NjMzIDgxLjU0MjQgNjAuNjk2NiA4MS41NDI0IDYwLjYwNEw4MS40NjI2IDU2LjE2MjRMODEuNTQyNCA1MS42NDMyQzgxLjU0MjQgNTEuNTUwNyA4MS40NzU2IDUxLjQ4NCA4MS4zODI4IDUxLjQ4NFoiIGZpbGw9IndoaXRlIi8+CjxwYXRoIGQ9Ik0xNC43MjY0IDM0LjUxMzRDMTAuNzY4MyAzNy45MzA4IDUuMjcwMDEgNDAuNTY0OCAwLjI0NDE0MSA0Mi4xODA5SDI3LjY4MTVDMjguMTE0MyA0MS40NzM3IDI4LjUxMTIgNDAuNzI2MiAyOC44NzIyIDM5LjkzODZDMjguODcyMiAzOS45Mzg2IDM0Ljk1NSAyNi42NzU5IDM1LjUzOTUgMjUuMzk1NUMzNi40MDIzIDIzLjQ5NzUgMzcuNjkwMSAyMy40MzcyIDM3LjgyNiAyMy40MzUxQzM3LjgyNiAyMy40MzUxIDMwLjI3ODUgMjMuNDM1MSAyOS4zMzU5IDIzLjQzNTFIMjkuMjM4OUMyNy44ODQyIDIzLjQzNTEgMjYuNzM0NiAyNC4wNjc3IDI1LjcwNzggMjUuMDM0TDE0LjcyNjQgMzQuNTEzNFoiIGZpbGw9IiM4QkI4QzAiLz4KPC9nPgo8ZGVmcz4KPGNsaXBQYXRoIGlkPSJjbGlwMF8xMDFfMTQxMyI+CjxyZWN0IHdpZHRoPSIxMTgiIGhlaWdodD0iNjEiIGZpbGw9IndoaXRlIi8+CjwvY2xpcFBhdGg+CjwvZGVmcz4KPC9zdmc+Cg==',
+      colors: {
+        background: '#062F38',
+        ocean: '#062F38',
+        land: '#035B6E',
+        borders: '#41828F',
+        atmosphere: '#FFFFFF',
+        routes: '#71A8CF',
+        pin: '#B89AE3'
+      },
+      homeAltitude: 1.8,
+      // Toon "Back to South Wings" zodra de bol zoveel graden van de pin is weggedraaid.
+      homeButtonAfterDegrees: 20,
+      routeOpacity: 0.16,
+      routeAnimationMs: 6500
+    };
+
+    const status = document.getElementById('status');
+    const container = document.getElementById('map');
+    document.documentElement.style.setProperty('--sw-pin', CONFIG.colors.pin);
+    document.body.style.background = CONFIG.colors.background;
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const fitFactor = () => Math.max(1, container.clientHeight / container.clientWidth);
+    const homeView = () => ({ ...CONFIG.location, altitude: (CONFIG.homeAltitude + 1) * fitFactor() - 1 });
+
+    async function fetchText(url) {
+      const response = await fetch(url, { signal: AbortSignal.timeout(30000) });
+      if (!response.ok) throw new Error(`Download failed (${response.status}): ${url}`);
+      return response.text();
+    }
+
+    try {
+      function loadScript(url, globalName) {
+        return new Promise((resolve, reject) => {
+          const script = document.createElement('script');
+          const timer = setTimeout(() => reject(new Error('Script download timed out: ' + globalName)), 30000);
+          script.src = url;
+          script.onload = () => { clearTimeout(timer); resolve(window[globalName]); };
+          script.onerror = () => { clearTimeout(timer); reject(new Error('Could not load ' + globalName)); };
+          document.head.append(script);
+        });
+      }
+      const [Globe, d3, topojson, THREE] = await Promise.all([
+        loadScript('https://cdn.jsdelivr.net/npm/globe.gl@2.46.2/dist/globe.gl.min.js', 'Globe'),
+        loadScript('https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js', 'd3'),
+        loadScript('https://cdn.jsdelivr.net/npm/topojson-client@3.1.0/dist/topojson-client.min.js', 'topojson'),
+        import('https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.min.js')
+      ]);
+
+      const myGlobe = new Globe(document.getElementById('globeViz'), { animateIn: !reducedMotion.matches })
+        .width(container.clientWidth)
+        .height(container.clientHeight)
+        .backgroundColor(CONFIG.colors.background)
+        .atmosphereColor(CONFIG.colors.atmosphere)
+        .atmosphereAltitude(0.13)
+        .pointOfView(homeView())
+        .pointsData([])
+        .enablePointerInteraction(false);
+
+      myGlobe.globeMaterial().color.set(CONFIG.colors.ocean);
+      myGlobe.globeMaterial().shininess = 4;
+      myGlobe.renderer().setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+      myGlobe.controls().autoRotate = false;
+      myGlobe.controls().enablePan = false;
+      myGlobe.controls().minDistance = 130;
+      myGlobe.controls().maxDistance = 800;
+      // Scrollen blijft beschikbaar voor de omliggende website; zoom via knoppen/pinch.
+      myGlobe.renderer().domElement.addEventListener('wheel', event => event.stopImmediatePropagation(), true);
+
+      let markerButton;
+      let setMarkerOpen;
+      myGlobe.htmlElementsData([CONFIG.location]).htmlAltitude(0.008).htmlElement(() => {
+        const element = document.createElement('div');
+        element.className = 'sw-marker';
+        element.innerHTML = `<button type="button" class="sw-pin" aria-label="Show South Wings" aria-expanded="false" aria-controls="sw-location-card"><span class="sw-dot" aria-hidden="true"></span></button><span class="sw-label">SOUTH WINGS</span><div class="sw-card" id="sw-location-card"><div class="sw-brand"></div><p>Hazerswoude-Dorp<br>The Netherlands</p></div>`;
+        const brand = element.querySelector('.sw-brand');
+        const fallback = () => {
+          brand.replaceChildren();
+          const label = document.createElement('span');
+          label.className = 'sw-fallback';
+          label.textContent = 'SOUTH WINGS';
+          brand.append(label);
+        };
+        if (CONFIG.logoUrl) {
+          const logo = new Image();
+          logo.alt = 'South Wings';
+          logo.addEventListener('error', fallback, { once: true });
+          logo.src = CONFIG.logoUrl;
+          brand.append(logo);
+        } else fallback();
+
+        markerButton = element.querySelector('button');
+        const card = element.querySelector('.sw-card');
+        setMarkerOpen = open => {
+          element.classList.toggle('is-open', open);
+          markerButton.setAttribute('aria-expanded', String(open));
+          card.setAttribute('aria-hidden', String(!open));
+        };
+        setMarkerOpen(false);
+        element.addEventListener('pointerenter', event => {
+          if (event.pointerType === 'mouse') setMarkerOpen(true);
+        });
+        element.addEventListener('pointerleave', event => {
+          if (event.pointerType === 'mouse') setMarkerOpen(false);
+        });
+        markerButton.addEventListener('focus', () => {
+          if (markerButton.matches(':focus-visible')) setMarkerOpen(true);
+        });
+        markerButton.addEventListener('blur', () => setMarkerOpen(false));
+        markerButton.addEventListener('click', () => setMarkerOpen(!element.classList.contains('is-open')));
+        markerButton.addEventListener('keydown', event => {
+          if (event.key === 'Escape') setMarkerOpen(false);
+        });
+        element.addEventListener('pointerdown', event => event.stopPropagation());
+        return element;
+      });
+
+      const homeButton = document.getElementById('home');
+      const zoomInButton = document.getElementById('zoom-in');
+      const homeLimit = CONFIG.homeButtonAfterDegrees * Math.PI / 180;
+      // Hoek tussen het midden van het beeld en de pin bepaalt of de terugknop zichtbaar is.
+      const updateHomeButton = () => {
+        const { lat, lng } = myGlobe.pointOfView();
+        const away = d3.geoDistance([lng, lat], [CONFIG.location.lng, CONFIG.location.lat]) > homeLimit;
+        if (away === homeButton.classList.contains('is-visible')) return;
+        if (!away && document.activeElement === homeButton) zoomInButton.focus({ preventScroll: true });
+        homeButton.classList.toggle('is-visible', away);
+      };
+      myGlobe.controls().addEventListener('change', updateHomeButton);
+
+      homeButton.addEventListener('click', () => {
+        myGlobe.controls().autoRotate = false;
+        const duration = reducedMotion.matches ? 0 : 1400;
+        myGlobe.pointOfView(homeView(), duration);
+        setMarkerOpen?.(false);
+        setTimeout(updateHomeButton, duration + 50);
+      });
+      for (const [id, factor] of [['zoom-in', 0.8], ['zoom-out', 1.25]]) {
+        document.getElementById(id).addEventListener('click', () => {
+          const { altitude } = myGlobe.pointOfView();
+          myGlobe.pointOfView({ altitude: Math.min(7, Math.max(0.3, altitude * factor)) }, reducedMotion.matches ? 0 : 300);
+        });
+      }
+      document.querySelectorAll('.control').forEach(button => button.disabled = false);
+      let previousFit = fitFactor();
+      new ResizeObserver(() => {
+        myGlobe.width(container.clientWidth).height(container.clientHeight);
+        const nextFit = fitFactor();
+        if (nextFit !== previousFit) {
+          const altitude = (myGlobe.pointOfView().altitude + 1) * nextFit / previousFit - 1;
+          myGlobe.pointOfView({ altitude: Math.min(7, Math.max(.3, altitude)) });
+          previousFit = nextFit;
+        }
+      }).observe(container);
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) myGlobe.pauseAnimation(); else myGlobe.resumeAnimation();
+      });
+
+      // Eigen kaarttextuur in merkkleuren, opgebouwd uit Natural Earth-geografie.
+      // Geen nachtkaartfoto of externe betaalde kaartdienst nodig.
+      const mapTask = (async () => {
+        const world = JSON.parse(await fetchText('https://cdn.jsdelivr.net/npm/world-atlas@2.0.2/countries-110m.json'));
+        const canvas = document.createElement('canvas');
+        canvas.width = 2048;
+        canvas.height = 1024;
+        const context = canvas.getContext('2d');
+        const projection = d3.geoEquirectangular().scale(canvas.width / (2 * Math.PI)).translate([canvas.width / 2, canvas.height / 2]);
+        const path = d3.geoPath(projection, context);
+        context.fillStyle = CONFIG.colors.ocean;
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        context.beginPath();
+        path(topojson.feature(world, world.objects.countries));
+        context.fillStyle = CONFIG.colors.land;
+        context.fill();
+        context.beginPath();
+        path(topojson.mesh(world, world.objects.countries, (a, b) => a !== b));
+        context.strokeStyle = CONFIG.colors.borders;
+        context.lineWidth = 0.5;
+        context.stroke();
+        context.beginPath();
+        path(d3.geoGraticule().step([20, 20])());
+        context.strokeStyle = 'rgba(139,184,192,0.15)';
+        context.lineWidth = 0.5;
+        context.stroke();
+        myGlobe.globeMaterial().color.set('#ffffff');
+        myGlobe.globeImageUrl(canvas.toDataURL());
+      })();
+
+      const routesTask = (async () => {
+        const [airportCSV, routeCSV] = await Promise.all([
+          fetchText('https://raw.githubusercontent.com/jpatokal/openflights/master/data/airports.dat'),
+          fetchText('https://raw.githubusercontent.com/jpatokal/openflights/master/data/routes.dat')
+        ]);
+        // Koppelen via airport-ID voorkomt verwarring bij ontbrekende IATA-codes.
+        const airports = new Map(d3.csvParseRows(airportCSV).map(row => [row[0], {
+          id: row[0], lat: Number(row[6]), lng: Number(row[7])
+        }]));
+        const connections = new Map();
+        for (const row of d3.csvParseRows(routeCSV)) {
+          if (row[7] !== '0') continue;
+          const start = airports.get(row[3]);
+          const end = airports.get(row[5]);
+          if (!start || !end || start.id === end.id) continue;
+          if (![start.lat, start.lng, end.lat, end.lng].every(Number.isFinite)) continue;
+          const key = [start.id, end.id].sort().join('-');
+          // A–B en B–A, en meerdere airlines op dezelfde verbinding, delen één lijn.
+          if (!connections.has(key)) connections.set(key, { start, end, phase: (connections.size * 0.61803398875) % 1 });
+        }
+        // Alle routes in één GPU-geometrie: geen duizenden losse draw calls.
+        // De boog is een illustratieve grootcirkelverbinding, geen gemeten vluchtpad.
+        const segments = 32;
+        const vertexCount = connections.size * segments * 2;
+        const positions = new Float32Array(vertexCount * 3);
+        const progress = new Float32Array(vertexCount);
+        const phases = new Float32Array(vertexCount);
+        let vertex = 0;
+        for (const route of connections.values()) {
+          const a = [route.start.lng, route.start.lat];
+          const b = [route.end.lng, route.end.lat];
+          const interpolate = d3.geoInterpolate(a, b);
+          const height = Math.min(0.28, d3.geoDistance(a, b) * 0.14);
+          for (let segment = 0; segment < segments; segment++) {
+            for (const t of [segment / segments, (segment + 1) / segments]) {
+              const [lng, lat] = interpolate(t);
+              const { x, y, z } = myGlobe.getCoords(lat, lng, 0.002 + Math.sin(Math.PI * t) * height);
+              positions.set([x, y, z], vertex * 3);
+              progress[vertex] = t;
+              phases[vertex] = route.phase;
+              vertex++;
+            }
+          }
+        }
+        const geometry = new THREE.BufferGeometry();
+        geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+        geometry.setAttribute('progress', new THREE.BufferAttribute(progress, 1));
+        geometry.setAttribute('phase', new THREE.BufferAttribute(phases, 1));
+        geometry.computeBoundingSphere();
+        const material = new THREE.ShaderMaterial({
+          transparent: true,
+          depthTest: true,
+          depthWrite: false,
+          uniforms: {
+            time: { value: 0 },
+            routeColor: { value: new THREE.Color(CONFIG.colors.routes) },
+            opacity: { value: CONFIG.routeOpacity }
+          },
+          vertexShader: `
+            attribute float progress;
+            attribute float phase;
+            varying float vProgress;
+            varying float vPhase;
+            void main() {
+              vProgress = progress;
+              vPhase = phase;
+              gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+            }
+          `,
+          fragmentShader: `
+            uniform float time;
+            uniform vec3 routeColor;
+            uniform float opacity;
+            varying float vProgress;
+            varying float vPhase;
+            void main() {
+              float dash = fract(vProgress - time + vPhase);
+              if (dash > 0.18) discard;
+              gl_FragColor = vec4(routeColor, opacity);
+              #include <tonemapping_fragment>
+              #include <colorspace_fragment>
+            }
+          `
+        });
+        const lines = new THREE.LineSegments(geometry, material);
+        lines.name = 'Worldwide airline connections';
+        lines.onBeforeRender = () => {
+          material.uniforms.time.value = reducedMotion.matches ? 0 : (performance.now() / CONFIG.routeAnimationMs) % 1;
+        };
+        myGlobe.scene().add(lines);
+        // Alle unieke non-stopverbindingen uit de dataset; geen landenfilter/steekproef.
+        container.dataset.routeCount = String(connections.size);
+      })();
+
+      status.textContent = 'Loading map and worldwide routes…';
+      const results = await Promise.allSettled([mapTask, routesTask]);
+      if (results.every(result => result.status === 'fulfilled')) {
+        status.textContent = '';
+        container.dataset.ready = 'true';
+      } else {
+        status.textContent = 'Some map data could not load. Please refresh to try again.';
+        results.forEach(result => { if (result.status === 'rejected') console.error(result.reason); });
+      }
+    } catch (error) {
+      console.error(error);
+      status.textContent = 'The globe could not load. Check your connection and WebGL support, then refresh.';
+    }
+  </script>
+  <!--
+    Globe.gl and example-derived code — MIT License
+    Copyright (c) 2019 Vasco Asturiano
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
+
+    OpenFlights: https://openflights.org/data.php — ODbL 1.0 / DbCL 1.0.
+    Routebron: routes.dat, historische gegevens (2014). Geen live vluchtposities.
+    Bewerking: non-stoproutes, geldige luchthaven-ID's, unieke ongerichte verbindingen.
+    De bronlinks en transformatiecode hierboven maken de afgeleide database
+    reproduceerbaar; deze datatransformatie wordt eveneens onder ODbL 1.0 aangeboden.
+    Natural Earth-geografie: public domain; world-atlas/topojson-client: ISC; D3: ISC; Three.js: MIT.
+    Internet vereist voor libraries en datasets. Aangeleverd logo is ingebed; exacte workshopcoördinaten nog invullen.
+  -->
+</body>
+</html>
